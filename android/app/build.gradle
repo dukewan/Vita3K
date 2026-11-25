@@ -51,6 +51,11 @@ android {
 			// x86_64 is emulator-only and broken here: vcpkg OpenSSL cannot assemble its x86 SM3/SM4 code with the NDK.
 			abiFilters "arm64-v8a"
 		}
+		externalNativeBuild {
+			cmake {
+				arguments "-DSDL_HIDAPI_LIBUSB=OFF"
+			}
+		}
 	}
 
 	signingConfigs {

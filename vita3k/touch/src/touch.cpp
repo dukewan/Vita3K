@@ -93,6 +93,22 @@ static int find_down_finger(const TouchState &state, const SDL_FingerID finger_i
     return -1;
 }
 
+static std::mutex youdian_rear_mutex;
+
+void youdian_set_rear_touch(TouchState &state, int count, const int *ids, const float *xs, const float *ys) {
+    std::lock_guard<std::mutex> lock(youdian_rear_mutex);
+    if (count < 0)
+        count = 0;
+    if (count > 6)
+        count = 6;
+    for (int i = 0; i < count; i++) {
+        state.youdian_rear_id[i] = ids[i];
+        state.youdian_rear_x[i] = xs[i];
+        state.youdian_rear_y[i] = ys[i];
+    }
+    state.youdian_rear_count = static_cast<uint8_t>(count);
+}
+
 static void reset_pinch(TouchState &state) {
     state.pinch_dist = TouchState::initial_pinch_dist;
 }
@@ -192,6 +208,24 @@ void touch_vsync_update(EmuEnvState &emuenv) {
             SceTouchData touch_data = touch.is_touchpad ? recover_touchpad_events(emuenv, port) : recover_touch_events(emuenv, port);
             touch_data.timeStamp = timestamp;
             buffers[port] = touch_data;
+        }
+
+        // 游典: the rear pad's own fingers (a second screen), beside whatever the touchscreen is doing.
+        {
+            std::lock_guard<std::mutex> lock(youdian_rear_mutex);
+            if (touch.youdian_rear_count > 0) {
+                SceTouchData rear;
+                memset(&rear, 0, sizeof(rear));
+                rear.timeStamp = timestamp;
+                for (uint8_t i = 0; i < touch.youdian_rear_count; i++) {
+                    rear.report[i].id = static_cast<uint8_t>(64 + (touch.youdian_rear_id[i] & 31));
+                    rear.report[i].force = touch.force_touch_enabled[SCE_TOUCH_PORT_BACK] ? 128 : 0;
+                    rear.report[i].x = static_cast<uint16_t>(std::clamp(touch.youdian_rear_x[i], 0.f, 1.f) * 1919);
+                    rear.report[i].y = static_cast<uint16_t>(108 + std::clamp(touch.youdian_rear_y[i], 0.f, 1.f) * 781);
+                }
+                rear.reportNum = touch.youdian_rear_count;
+                buffers[SCE_TOUCH_PORT_BACK] = rear;
+            }
         }
 
     } else {
