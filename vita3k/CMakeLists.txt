@@ -92,6 +92,7 @@ add_subdirectory(vkutil)
 if(ANDROID)
 	add_library(vita3k SHARED
 		android/jni/android_state.cpp
+		android/jni/youdian.cpp
 		android/jni/filesystem_android.cpp
 		android/jni/main_android.cpp
 		android/jni/native_bootstrap.cpp

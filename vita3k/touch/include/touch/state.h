@@ -17,6 +17,11 @@ struct TouchState {
     SceTouchPortType touchscreen_port = SCE_TOUCH_PORT_FRONT;
     SceTouchData touch_buffers[MAX_TOUCH_BUFFER_SAVED][2] = {};
     int touch_buffer_idx = 0;
+    // 游典: rear touch pad fingers fed by the front end (youdian_set_rear_touch).
+    uint8_t youdian_rear_count = 0;
+    int youdian_rear_id[6] = {};
+    float youdian_rear_x[6] = {};
+    float youdian_rear_y[6] = {};
     bool is_touchpad = false;
     SDL_TouchFingerEvent finger_buffer[8] = {};
     SDL_GamepadTouchpadEvent touchpad_buffer[8] = {};

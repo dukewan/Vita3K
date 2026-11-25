@@ -19,4 +19,7 @@ int touch_get(const SceUID thread_id, EmuEnvState &emuenv, const SceUInt32 &port
 void touch_set_force_mode(TouchState &state, int port, bool mode);
 #ifdef __ANDROID__
 void set_rear_touchscreen(TouchState &state, bool is_back);
+// 游典: the fingers on the console's rear touch pad, from a surface of the front end's own (a handheld's
+// second screen), whatever the touchscreen itself stands for. x, y in 0..1; count 0 lifts them all.
+void youdian_set_rear_touch(TouchState &state, int count, const int *ids, const float *xs, const float *ys);
 #endif
