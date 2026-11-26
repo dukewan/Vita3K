@@ -10,7 +10,9 @@
 
 #include <config/state.h>
 #include <ctrl/state.h>
+#include <display/state.h>
 #include <emuenv/state.h>
+#include <renderer/state.h>
 #include <touch/functions.h>
 #include <touch/state.h>
 
@@ -69,6 +71,30 @@ Java_org_vita3k_emulator_NativeLib_youdianRearTouch(JNIEnv *env, jclass, jintArr
         ys[i] = pos[i * 2 + 1];
     }
     youdian_set_rear_touch(emuenv->touch, n, out_id, xs, ys);
+}
+
+// The game's picture as the renderer has it now (its bytes R G B A, a row after a row), its width and
+// height into size; null when there's none. For the menu's picture: the screen itself can't be copied
+// under every driver (Turnip's buffers came out as noise).
+JNIEXPORT jbyteArray JNICALL
+Java_org_vita3k_emulator_NativeLib_youdianFrame(JNIEnv *env, jclass, jintArray size) {
+    auto *emuenv = get_emuenv();
+    if (!emuenv || !emuenv->renderer || !size || env->GetArrayLength(size) < 2)
+        return nullptr;
+    uint32_t width = 0, height = 0;
+    std::vector<uint32_t> frame = emuenv->renderer->dump_frame(emuenv->display, width, height);
+    if (frame.empty() || width == 0 || height == 0 || frame.size() != static_cast<size_t>(width) * height)
+        return nullptr;
+    for (uint32_t &pixel : frame)
+        pixel |= 0xFF000000;
+    const jsize bytes = static_cast<jsize>(frame.size() * 4);
+    jbyteArray out = env->NewByteArray(bytes);
+    if (!out)
+        return nullptr;
+    env->SetByteArrayRegion(out, 0, bytes, reinterpret_cast<const jbyte *>(frame.data()));
+    const jint wh[2] = { static_cast<jint>(width), static_cast<jint>(height) };
+    env->SetIntArrayRegion(size, 0, 2, wh);
+    return out;
 }
 
 } // extern "C"
