@@ -196,15 +196,29 @@ static bool detect_patch_bcn(bool *support_dxt) {
         .pApplicationInfo = &application_info
     };
 
-    vk::UniqueInstance instance = vk::createInstanceUnique(instance_info);
+    vk::UniqueInstance instance;
+    try {
+        instance = vk::createInstanceUnique(instance_info);
+    } catch (const std::exception &e) {
+        LOG_ERROR("Vulkan: no instance through this driver loader: {}", e.what());
+        return false;
+    }
     // we need these 2 functions for the following part of the code
     VULKAN_HPP_DEFAULT_DISPATCHER.vkEnumeratePhysicalDevices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr(instance.get(), "vkEnumeratePhysicalDevices"));
     VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr(instance.get(), "vkGetPhysicalDeviceProperties"));
     VULKAN_HPP_DEFAULT_DISPATCHER.vkDestroyInstance = reinterpret_cast<PFN_vkDestroyInstance>(VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr(instance.get(), "vkDestroyInstance"));
 
     // assume there is only one gpu
-    vk::PhysicalDevice gpu = instance->enumeratePhysicalDevices().front();
+    // youdian: none at all through this loader (a Retroid Pocket Duo on Android 16 — front() of an empty
+    // list took the process down at every game): said, and the caller tries the system's loader.
+    const auto gpus = instance->enumeratePhysicalDevices();
+    if (gpus.empty()) {
+        LOG_ERROR("Vulkan: no GPU through this driver loader");
+        return false;
+    }
+    vk::PhysicalDevice gpu = gpus.front();
     vk::PhysicalDeviceProperties properties = gpu.getProperties();
+    LOG_INFO("Vulkan GPU: {} (driver {:x}, vendor {:x})", properties.deviceName.data(), properties.driverVersion, properties.vendorID);
 
     const auto type = adrenotools_get_bcn_type(VK_VERSION_MAJOR(properties.driverVersion), VK_VERSION_MINOR(properties.driverVersion), properties.vendorID);
     if (type == ADRENOTOOLS_BCN_PATCH) {
@@ -392,8 +406,14 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
 
         VULKAN_HPP_DEFAULT_DISPATCHER.init(vk_get_instance_proc_addr);
 
-        if (!detect_patch_bcn(&texture_cache.support_dxt))
-            return false;
+        if (!detect_patch_bcn(&texture_cache.support_dxt)) {
+            // youdian: nothing through adrenotools' loader (a custom driver, or the system's hooked): the
+            // system's own libvulkan as it is, before giving up.
+            LOG_WARN("Vulkan: trying the system's own loader");
+            VULKAN_HPP_DEFAULT_DISPATCHER.init();
+            if (!detect_patch_bcn(&texture_cache.support_dxt))
+                return false;
+        }
 #else
         VULKAN_HPP_DEFAULT_DISPATCHER.init();
 #endif
