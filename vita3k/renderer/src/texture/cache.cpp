@@ -505,6 +505,7 @@ void TextureCache::upload_texture(const SceGxmTexture &gxm_texture, MemState &me
 
     const Ptr<uint8_t> data(gxm_texture.data_addr << 2);
     uint8_t *texture_data = data.get(mem);
+    const uint8_t *const texture_data_start = texture_data;
 
     if (!texture_data) {
         LOG_ERROR_ONCE("Texture data at 0x{:X} is not mapped ({}x{} format 0x{:X}) - keeping the previous texture content", gxm_texture.data_addr << 2, width, height, fmt::underlying(fmt));
@@ -735,7 +736,23 @@ void TextureCache::upload_texture(const SceGxmTexture &gxm_texture, MemState &me
             const auto yuv_swizzle = static_cast<SceGxmTextureSwizzleYUV420Mode>(fmt & SCE_GXM_TEXTURE_SWIZZLE_MASK);
             const bool v_plane_first = is_p3 && (yuv_swizzle == SCE_GXM_TEXTURE_SWIZZLE_YVU_CSC0 || yuv_swizzle == SCE_GXM_TEXTURE_SWIZZLE_YVU_CSC1);
             texture_data_decompressed.resize(pixels_per_stride * memory_height * 4);
-            yuv420_texture_to_rgb(yuv_conversion_cache, texture_data_decompressed.data(), static_cast<const uint8_t *>(pixels), pixels_per_stride, memory_height, layout_width, layout_height, is_p3, v_plane_first);
+            {
+                // youdian: the planes swscale reads (their offsets from the layout, their rows from the stride) must
+                // all be the game's memory — 进击的巨人's movie frames weren't, and the read past them took the
+                // process down (SIGSEGV in ff_nv12_to_rgba_neon). Such a frame is left black instead.
+                const bool p3 = is_p3;
+                const uint64_t plane = uint64_t(layout_width) * layout_height;
+                const uint64_t rows = uint64_t(pixels_per_stride) * memory_height;
+                const uint64_t end = std::max<uint64_t>(rows, p3 ? plane + plane / 4 + rows / 4 : plane + rows / 2);
+                const Address at = data.address() + static_cast<Address>(static_cast<const uint8_t *>(pixels) - texture_data_start);
+                if (end > UINT32_MAX || !is_valid_addr_len(mem, at, static_cast<uint32_t>(end))) {
+                    LOG_WARN_ONCE("YUV420 texture at {} reads past the game's memory ({} bytes), left black", log_hex(at), end);
+                    std::fill(texture_data_decompressed.begin(), texture_data_decompressed.end(), uint8_t(0));
+                } else {
+                    yuv420_texture_to_rgb(yuv_conversion_cache, texture_data_decompressed.data(),
+                        static_cast<const uint8_t *>(pixels), pixels_per_stride, memory_height, layout_width, layout_height, p3, v_plane_first);
+                }
+            }
             pixels = texture_data_decompressed.data();
             bpp = 32;
             upload_format = SCE_GXM_TEXTURE_BASE_FORMAT_U8U8U8U8;
