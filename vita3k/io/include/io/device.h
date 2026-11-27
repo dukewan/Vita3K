@@ -74,6 +74,10 @@ std::string remove_duplicate_device(const std::string &path, VitaIoDevice &devic
  * \param ext The extension of the file (optional).
  * \return A complete Boost.Filesystem path normalized.
  */
+/// youdian: where a game's files are — the folder named in ux0/app/<id>/.youdian_source (the member's own,
+/// run where it is rather than copied under ux0:app), else ux0/app/<id> itself.
+fs::path youdian_app_dir(const fs::path &vita_fs_path, const std::string &title_id);
+
 fs::path construct_emulated_path(const VitaIoDevice dev, const fs::path &path, const fs::path &base_path, const bool redirect_pwd = false, const std::string &ext = "");
 
 } // namespace device
