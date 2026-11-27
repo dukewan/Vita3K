@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <cstdlib>
 #include "audio/impl/sdl_audio.h"
 #include "util/log.h"
 #include <SDL3/SDL_audio.h>
@@ -35,9 +36,21 @@
 #define SDL_CHECK_VOID(f_call) SDL_CHECK_EXT(f_call, )
 #define SDL_CHECK_NEG(f_call) SDL_CHECK_EXT((f_call) >= 0, {})
 
+// youdian: the front end may ask for a deeper queue through YOUDIAN_AUDIO_BUFFERS (device buffers, 2-32): the
+// game's audio ran dry and popped whenever it stalled a moment (a pipeline compiled). 0 when not asked.
+static int threshold_factor() {
+    static const int factor = [] {
+        const char *v = std::getenv("YOUDIAN_AUDIO_BUFFERS");
+        const int n = v ? std::atoi(v) : 0;
+        return n >= 2 && n <= 32 ? n : 0;
+    }();
+    return factor;
+}
+
 // SDL pulls whole device buffers, so keep enough queued that a pull still leaves two behind it
 static int get_threshold_samples(const int device_buffer_samples, const int device_freq) {
-    return std::max(3 * device_buffer_samples, AUDIO_MIN_QUEUE_MS * device_freq / 1000);
+    const int base = std::max(3 * device_buffer_samples, AUDIO_MIN_QUEUE_MS * device_freq / 1000);
+    return threshold_factor() ? std::max(base, threshold_factor() * device_buffer_samples) : base;
 }
 
 static uint64_t steady_now_us() {
