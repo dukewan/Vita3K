@@ -18,6 +18,7 @@
 // SPDX-License-Identifier: GPL-2.0
 // Code heavily referenced/taken from https://github.com/RPCS3/rpcs3/tree/master/rpcs3/Emu/RSX/Overlays
 
+#include <filesystem>
 #include <overlay/font.h>
 
 #include <util/fs.h>
@@ -333,6 +334,40 @@ codepage *font::initialize_codepage(char32_t c) {
             break;
         }
     }
+
+#ifdef __ANDROID__
+    // youdian: none of the names above on this handheld (a vendor's own font set — QQ群 11-27: 奖杯弹窗只有
+    // 白框、文字丢失, no firmware fonts either): any of its system fonts that has the character, the likely
+    // ones (Sans / CJK / SC / Hans / Fallback in the name) first.
+    if (!font_found) {
+        std::vector<std::string> likely, rest;
+        for (const char *dir : { "/system/fonts/", "/product/fonts/", "/system/product/fonts/" }) {
+            std::error_code ec;
+            for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
+                const std::string name = e.path().filename().string();
+                const auto dot = name.find_last_of('.');
+                if (dot == std::string::npos)
+                    continue;
+                const std::string ext = name.substr(dot + 1);
+                if (ext != "ttf" && ext != "otf" && ext != "ttc")
+                    continue;
+                const bool good = name.find("CJK") != std::string::npos || name.find("SC") != std::string::npos
+                    || name.find("Hans") != std::string::npos || name.find("Fallback") != std::string::npos
+                    || name.find("Sans") != std::string::npos;
+                (good ? likely : rest).push_back(e.path().string());
+            }
+        }
+        std::sort(likely.begin(), likely.end());
+        std::sort(rest.begin(), rest.end());
+        likely.insert(likely.end(), rest.begin(), rest.end());
+        for (const auto &file_path : likely) {
+            if (try_load_font(file_path)) {
+                LOG_INFO("Overlay font: '{}' for character 0x{:x} (none of the usual names here)", file_path, static_cast<uint32_t>(c));
+                break;
+            }
+        }
+    }
+#endif
 
     if (!font_found) {
         if (fallback_bytes.empty()) {
