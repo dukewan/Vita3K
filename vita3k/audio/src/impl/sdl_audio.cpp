@@ -15,6 +15,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <cstdlib>
 #include "audio/impl/sdl_audio.h"
 #include "util/log.h"
 #include <SDL3/SDL_audio.h>
@@ -32,8 +33,20 @@
 #define SDL_CHECK_VOID(f_call) SDL_CHECK_EXT(f_call, )
 #define SDL_CHECK_NEG(f_call) SDL_CHECK_EXT((f_call) >= 0, {})
 
+// youdian: how many device buffers are kept queued before the game's audio thread waits. 4 (~46 ms) ran dry
+// whenever the game stalled a moment (a pipeline compiled) and popped; the front end asks for more through
+// YOUDIAN_AUDIO_BUFFERS (8 outside rhythm games, where the audio would lag the presses).
+static int threshold_factor() {
+    static const int factor = [] {
+        const char *v = std::getenv("YOUDIAN_AUDIO_BUFFERS");
+        const int n = v ? std::atoi(v) : 0;
+        return n >= 2 && n <= 32 ? n : 4;
+    }();
+    return factor;
+}
+
 static int get_threshold_samples(const int device_buffer_samples) {
-    return 4 * device_buffer_samples;
+    return threshold_factor() * device_buffer_samples;
 }
 
 void SDLCALL SDLAudioAdapter::thread_wakeup_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount) {
