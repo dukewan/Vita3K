@@ -29,6 +29,7 @@
 #include <display/state.h>
 #include <emuenv/state.h>
 #include <gxm/functions.h>
+#include <io/device.h>
 #include <io/functions.h>
 #include <io/vfs.h>
 #include <kernel/state.h>
@@ -571,7 +572,7 @@ static ExitCode load_app_impl(SceUID &main_module_id, EmuEnvState &emuenv, const
             process_preload_disabled = *preload_disabled_ptr.get(emuenv.mem);
         }
     }
-    const auto module_app_path{ emuenv.vita_fs_path / "ux0/app" / emuenv.io.app_path / "sce_module" };
+    const auto module_app_path{ device::youdian_app_dir(emuenv.vita_fs_path, emuenv.io.app_path) / "sce_module" };
 
     std::vector<std::string> lib_load_list = {};
     // todo: check if module is imported

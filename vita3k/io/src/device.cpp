@@ -15,6 +15,9 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <fstream>
+#include <map>
+#include <mutex>
 #include <algorithm>
 #include <cctype>
 
@@ -94,9 +97,46 @@ std::string remove_duplicate_device(const std::string &path, VitaIoDevice &devic
     return path;
 }
 
+static std::string youdian_source(const fs::path &vita_fs_path, const std::string &title_id) {
+    static std::mutex lock;
+    static std::map<std::string, std::string> known;
+    const std::string key = vita_fs_path.string() + "|" + title_id;
+    std::lock_guard<std::mutex> guard(lock);
+    if (const auto it = known.find(key); it != known.end())
+        return it->second;
+    std::string root;
+    std::ifstream file((vita_fs_path / "ux0" / "app" / title_id / ".youdian_source").string());
+    if (file)
+        std::getline(file, root);
+    while (!root.empty() && (root.back() == '\r' || root.back() == '\n' || root.back() == '/'))
+        root.pop_back();
+    known[key] = root;
+    return root;
+}
+
+fs::path youdian_app_dir(const fs::path &vita_fs_path, const std::string &title_id) {
+    const std::string root = youdian_source(vita_fs_path, title_id);
+    return root.empty() ? vita_fs_path / "ux0" / "app" / title_id : fs::path(root);
+}
+
 fs::path construct_emulated_path(const VitaIoDevice dev, const fs::path &path, const fs::path &base_path, const bool redirect_pwd, const std::string &ext) {
     if (redirect_pwd && dev == VitaIoDevice::host0) {
         return fs::current_path() / path;
+    }
+    // youdian: ux0:app/<id>/… of a game run where it is (youdian_app_dir) read from its own folder.
+    if (dev == VitaIoDevice::ux0) {
+        const std::string rel = path.generic_string();
+        if (rel.rfind("app/", 0) == 0 && rel.size() >= 13 && (rel.size() == 13 || rel[13] == '/')) {
+            const std::string root = youdian_source(base_path, rel.substr(4, 9));
+            if (!root.empty()) {
+                fs::path out{ root };
+                if (rel.size() > 14)
+                    out /= rel.substr(14);
+                if (!ext.empty())
+                    out.replace_extension(ext);
+                return out;
+            }
+        }
     }
     return fs_utils::construct_file_name(base_path, get_device_string(dev, false), path, ext);
 }
