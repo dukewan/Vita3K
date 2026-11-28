@@ -39,7 +39,7 @@
 
 namespace config {
 static bool is_numeric_scalar(const YAML::Node &node) {
-    if (!node.IsScalar())
+    if (!node.IsDefined() || !node.IsScalar()) // youdian: a key not in the file is a zombie node, IsScalar() throws
         return false;
 
     const std::string value = node.Scalar();
@@ -93,9 +93,15 @@ static void sync_update_preferences(Config &self) {
 // Update the members of the Config object based on the YAML node.
 // Use this function when the YAML file is updated before the members.
 static void update_members(Config &self, const YAML::Node &p_yaml_node) {
+    // youdian: a key whose value this build can't read (an older build's numeric keyboard binding) takes its
+    // default instead of the whole file failing — the game had never started (游典's config.yml from Vita3K b123d9d).
 #define UPDATE_MEMBERS(option_type, option_name, option_default, member_name) \
     if (p_yaml_node[option_name].IsDefined()) {                               \
-        self.member_name = p_yaml_node[option_name].as<option_type>();        \
+        try {                                                                 \
+            self.member_name = p_yaml_node[option_name].as<option_type>();    \
+        } catch (YAML::Exception &) {                                         \
+            self.member_name = option_default;                                \
+        }                                                                     \
     } else {                                                                  \
         self.member_name = option_default;                                    \
     }
