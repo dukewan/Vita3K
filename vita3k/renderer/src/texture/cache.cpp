@@ -745,7 +745,7 @@ void TextureCache::upload_texture(const SceGxmTexture &gxm_texture, MemState &me
                 const uint64_t rows = uint64_t(pixels_per_stride) * memory_height;
                 const uint64_t end = std::max<uint64_t>(rows, p3 ? plane + plane / 4 + rows / 4 : plane + rows / 2);
                 const Address at = data.address() + static_cast<Address>(static_cast<const uint8_t *>(pixels) - texture_data_start);
-                if (end > UINT32_MAX || !is_valid_addr_len(mem, at, static_cast<uint32_t>(end))) {
+                if (end > UINT32_MAX || !is_valid_addr_range(mem, at, static_cast<Address>(uint64_t(at) + end))) {
                     LOG_WARN_ONCE("YUV420 texture at {} reads past the game's memory ({} bytes), left black", log_hex(at), end);
                     std::fill(texture_data_decompressed.begin(), texture_data_decompressed.end(), uint8_t(0));
                 } else {

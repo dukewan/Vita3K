@@ -30,6 +30,8 @@ extern "C" {
 #include <util/log.h>
 
 #include <algorithm>
+#include <cstring>
+#include <vector>
 
 struct FFMPEGAtrac9Info {
     uint32_t version;
@@ -84,6 +86,25 @@ void Atrac9DecoderState::load_state(const Atrac9DecoderSavedState *src) {
         std::copy_n(src->prev_values[0], 256, frame.Channels[0]->Mdct.ImdctPrevious);
     if (frame.Channels[1])
         std::copy_n(src->prev_values[1], 256, frame.Channels[1]->Mdct.ImdctPrevious);
+}
+
+// youdian: Plus calls this, but its LibAtrac9 doesn't have it. One frame decoded from at most [avail] bytes: when
+// fewer than a superframe are left, the decoder reads from a zero-padded copy, never past the game's buffer, and
+// a frame that would have needed more than was there is a failure.
+static int Atrac9DecodeBounded(void *handle, const uint8_t *data, int avail, short *pcm, int *used) {
+    if (!data || avail <= 0)
+        return static_cast<int>(At9Status::ERR_NOT_IMPLEMENTED);
+    Atrac9CodecInfo info{};
+    Atrac9GetCodecInfo(handle, &info);
+    if (avail >= info.superframeSize)
+        return Atrac9Decode(handle, data, pcm, used);
+    thread_local std::vector<uint8_t> pad;
+    pad.assign(static_cast<size_t>(info.superframeSize) + 16, 0);
+    memcpy(pad.data(), data, avail);
+    const int res = Atrac9Decode(handle, pad.data(), pcm, used);
+    if (res == static_cast<int>(At9Status::ERR_SUCCESS) && *used > avail)
+        return static_cast<int>(At9Status::ERR_UNPACK_SUPERFRAME_FLAG_INVALID);
+    return res;
 }
 
 bool Atrac9DecoderState::send(const uint8_t *data, uint32_t size) {
