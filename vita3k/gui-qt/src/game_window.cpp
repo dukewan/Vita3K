@@ -553,4 +553,8 @@ void GameWindow::update_window_title() {
         x, y, af, cc.screen_filter);
 
     setTitle(QString::fromStdString(title));
+    // youdian: the speed each second in the log, for 游典's play measurements (YOUDIAN_VITA_FPS)
+    static const bool youdian_fps = getenv("YOUDIAN_VITA_FPS") != nullptr;
+    if (youdian_fps)
+        LOG_INFO("youdian fps {} ms {}", m_emuenv.fps, m_emuenv.ms_per_frame);
 }

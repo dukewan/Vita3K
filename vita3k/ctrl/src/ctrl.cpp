@@ -15,6 +15,8 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
+#include <chrono>
+#include <cstdlib>
 #include <ctrl/ctrl.h>
 #include <ctrl/functions.h>
 #include <ctrl/state.h>
@@ -379,6 +381,18 @@ static void apply_keyboard(uint32_t *buttons, float axes[4], bool ext, EmuEnvSta
     const uint32_t kb_buttons = ext ? kb.buttons_ext : kb.buttons;
 
     *buttons |= kb_buttons;
+    // youdian: 游典's play measurements on a computer (YOUDIAN_VITA_PRESS) — a press a second, as a member getting
+    // past a game's titles and into it: START, ○, ✕, ✕, → held, ↓. Never set for a member.
+    static const bool youdian_press = getenv("YOUDIAN_VITA_PRESS") != nullptr;
+    if (youdian_press) {
+        static const auto began = std::chrono::steady_clock::now();
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+        const int step = static_cast<int>((ms / 1000) % 6);
+        const int within = static_cast<int>(ms % 1000);
+        static const uint32_t presses[6] = { SCE_CTRL_START, SCE_CTRL_CIRCLE, SCE_CTRL_CROSS, SCE_CTRL_CROSS, SCE_CTRL_RIGHT, SCE_CTRL_DOWN };
+        if (within < (step == 4 ? 600 : 130))
+            *buttons |= presses[step];
+    }
     axes[0] += kb.axes[0];
     axes[1] += kb.axes[1];
     axes[2] += kb.axes[2];

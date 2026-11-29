@@ -294,6 +294,14 @@ void init_paths(Root &root_paths) {
     }
 #endif
 
+    // youdian: on a computer 游典 runs this as its own PS Vita and says where its settings, logs and caches go
+    // (YOUDIAN_VITA_HOME, used as a portable folder) — nothing of a Vita3K the member has of their own is read
+    // or written. The console's storage is the pref-path in that folder's config.yml.
+    if (const char *youdian_home = getenv("YOUDIAN_VITA_HOME"); youdian_home && *youdian_home) {
+        portable_path = fs_utils::utf8_to_path(youdian_home) / "";
+        fs::create_directories(portable_path);
+    }
+
     if (fs::is_directory(portable_path)) {
         // If a portable directory exists, use it for everything else.
         // Note that vita_fs_path should not be the same as the other paths.

@@ -319,7 +319,10 @@ int main(int argc, char *argv[]) {
 
     MainWindow mainwindow(emuenv, gui_settings, persistent_settings, admin_priv);
 
-    mainwindow.show();
+    // youdian: run by 游典 on a computer for one game (YOUDIAN_VITA_HOME and a title id), only the game's own window
+    // is shown — the library window stays hidden, and the program ends with the game (MainWindow::on_game_closed).
+    if (const char *youdian_home = getenv("YOUDIAN_VITA_HOME"); !(youdian_home && *youdian_home && cfg.run_app_path))
+        mainwindow.show();
     if (mainwindow.prompt_startup_warnings())
         app.exec();
 

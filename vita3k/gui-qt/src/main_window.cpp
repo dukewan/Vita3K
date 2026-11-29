@@ -106,6 +106,9 @@
 #include <QtResource>
 
 #include <optional>
+#include <cstdlib>
+#include <chrono>
+#include <thread>
 
 #if defined(HAVE_X11) || defined(HAVE_WAYLAND)
 #include <qpa/qplatformnativeinterface.h>
@@ -219,7 +222,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         ? m_gui_settings->get_value(gui::mw_confirmExitApp).toBool()
         : true;
 
-    if (m_game_window && confirm_exit_app) {
+    // youdian: hidden under 游典 (one game), a quit asked from outside isn't put to the member in a dialog
+    const bool youdian_hidden = !isVisible();
+    if (m_game_window && confirm_exit_app && !youdian_hidden) {
         QMessageBox box(this);
         box.setIcon(QMessageBox::Question);
         box.setWindowTitle(tr("Exit App?"));
@@ -251,8 +256,11 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (m_game_window)
         on_game_closed();
 
-    save_window_state();
+    if (!youdian_hidden)
+        save_window_state();
     QMainWindow::closeEvent(event);
+    if (youdian_hidden)
+        QTimer::singleShot(0, qApp, &QCoreApplication::quit);
 }
 
 void MainWindow::paintEvent(QPaintEvent *event) {
@@ -965,8 +973,12 @@ std::optional<AppLaunchRequest> MainWindow::boot_game_once(const AppLaunchReques
     m_ui->toolbar_fullscreen->setIcon(m_fullscreen ? m_icon_fullscreen_off : m_icon_fullscreen_on);
     m_ui->toolbar_fullscreen->setText(m_fullscreen ? tr("Exit Fullscreen") : tr("Fullscreen"));
 
-    connect(m_game_window, &GameWindow::closed,
-        this, &MainWindow::on_game_closed);
+    connect(m_game_window, &GameWindow::closed, this, [this]() {
+        on_game_closed();
+        // youdian: one game for 游典 — the program ends with it (the library window was never shown).
+        if (!isVisible() && !m_is_app_closing)
+            QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+    });
 
     const auto abort_boot = [&](const QString &msg) {
         QMessageBox::critical(this, tr("Error"), msg);
@@ -980,6 +992,9 @@ std::optional<AppLaunchRequest> MainWindow::boot_game_once(const AppLaunchReques
             m_game_window = nullptr;
         }
         m_game_container = nullptr;
+        // youdian: nothing left to show (the library window is hidden under 游典)
+        if (!isVisible())
+            QTimer::singleShot(0, qApp, &QCoreApplication::quit);
     };
 
     if (emuenv.backend_renderer == renderer::Backend::OpenGL) {
@@ -1275,6 +1290,28 @@ void MainWindow::pump_sdl_events() {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
+        // youdian: SDL takes SIGTERM / SIGINT for itself and hands them over as this — asked to end (游典 closing
+        // the game, a log-out), the window closes as its own close button would
+        case SDL_EVENT_QUIT:
+            // (hidden under 游典: gone within three seconds whatever the game's threads are in the middle of — a
+            // game's saves are whole files written when it saved, nothing of them is pending here)
+            if (!isVisible()) {
+                std::thread([]() {
+                    std::this_thread::sleep_for(std::chrono::seconds(3));
+                    LOG_WARN("youdian: still here 3 s after being asked to end, leaving now");
+                    std::_Exit(0);
+                }).detach();
+            }
+            QTimer::singleShot(0, this, [this]() {
+                if (isVisible()) {
+                    close();
+                } else {
+                    QCloseEvent ev;
+                    closeEvent(&ev);
+                }
+            });
+            break;
+
         case SDL_EVENT_GAMEPAD_ADDED:
         case SDL_EVENT_GAMEPAD_REMOVED:
             refresh_controllers(emuenv.ctrl, emuenv);
