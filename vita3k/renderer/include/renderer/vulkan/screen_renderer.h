@@ -51,6 +51,15 @@ public:
     std::vector<vk::Framebuffer> swapchain_framebuffers;
     std::vector<vk::CommandBuffer> command_buffers;
     std::vector<vk::Fence> fences;
+
+    // youdian: a host that takes the picture as pixels (renderer::HeadlessDisplayHandle)
+    void (*youdian_on_frame)(void *user, const std::uint8_t *pixels, std::uint32_t width, std::uint32_t height, std::uint32_t stride, bool bgra) = nullptr;
+    void *youdian_frame_user = nullptr;
+    vk::Buffer youdian_readback;
+    vk::DeviceMemory youdian_readback_memory;
+    void *youdian_readback_mapped = nullptr;
+    vk::DeviceSize youdian_readback_size = 0;
+    bool youdian_prepare_readback();
     std::vector<vk::Semaphore> image_acquired_semaphores;
     std::vector<vk::Semaphore> image_ready_semaphores;
     bool swapchain_has_storage = false;

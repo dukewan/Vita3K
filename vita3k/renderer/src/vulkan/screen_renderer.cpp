@@ -89,7 +89,13 @@ bool ScreenRenderer::create() {
     const renderer::DisplayHandle display_handle = frame_host->handle();
     bool surface_created = false;
 
-    if (const auto *handle = std::get_if<renderer::Win32DisplayHandle>(&display_handle)) {
+    if (const auto *handle = std::get_if<renderer::HeadlessDisplayHandle>(&display_handle)) {
+        // youdian: no window — each finished frame is copied out for the host (swap_window)
+        this->surface = state.instance.createHeadlessSurfaceEXT(vk::HeadlessSurfaceCreateInfoEXT{});
+        youdian_on_frame = handle->on_frame;
+        youdian_frame_user = handle->user;
+        surface_created = true;
+    } else if (const auto *handle = std::get_if<renderer::Win32DisplayHandle>(&display_handle)) {
 #ifdef _WIN32
         vk::Win32SurfaceCreateInfoKHR create_info{};
         create_info.hinstance = GetModuleHandle(nullptr);
@@ -589,6 +595,57 @@ void ScreenRenderer::render(vk::ImageView image_view, vk::ImageLayout layout, co
 #endif
 }
 
+// youdian: the buffer a frame is copied out to, as large as the picture is now
+bool ScreenRenderer::youdian_prepare_readback() {
+    if (swapchain_image_idx >= swapchain_images.size())
+        return false;
+    const vk::DeviceSize wanted = static_cast<vk::DeviceSize>(extent.width) * extent.height * 4;
+    if (wanted == 0)
+        return false;
+    if (youdian_readback && youdian_readback_size == wanted)
+        return true;
+    state.device.waitIdle();
+    if (youdian_readback_mapped) {
+        state.device.unmapMemory(youdian_readback_memory);
+        youdian_readback_mapped = nullptr;
+    }
+    if (youdian_readback) {
+        state.device.destroyBuffer(youdian_readback);
+        youdian_readback = nullptr;
+    }
+    if (youdian_readback_memory) {
+        state.device.freeMemory(youdian_readback_memory);
+        youdian_readback_memory = nullptr;
+    }
+    youdian_readback = state.device.createBuffer(vk::BufferCreateInfo{
+        .size = wanted,
+        .usage = vk::BufferUsageFlagBits::eTransferDst,
+        .sharingMode = vk::SharingMode::eExclusive });
+    const auto needs = state.device.getBufferMemoryRequirements(youdian_readback);
+    const auto props = state.physical_device.getMemoryProperties();
+    const vk::MemoryPropertyFlags want = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
+    uint32_t type = ~0u;
+    for (uint32_t i = 0; i < props.memoryTypeCount; i++) {
+        if ((needs.memoryTypeBits & (1u << i)) && (props.memoryTypes[i].propertyFlags & want) == want) {
+            type = i;
+            break;
+        }
+    }
+    if (type == ~0u) {
+        LOG_ERROR("youdian: no host-visible memory for the frame readback");
+        state.device.destroyBuffer(youdian_readback);
+        youdian_readback = nullptr;
+        youdian_on_frame = nullptr;
+        return false;
+    }
+    youdian_readback_memory = state.device.allocateMemory(vk::MemoryAllocateInfo{ .allocationSize = needs.size, .memoryTypeIndex = type });
+    state.device.bindBufferMemory(youdian_readback, youdian_readback_memory, 0);
+    youdian_readback_mapped = state.device.mapMemory(youdian_readback_memory, 0, wanted);
+    youdian_readback_size = wanted;
+    LOG_INFO("youdian: frames copied out at {}x{} ({})", extent.width, extent.height, vk::to_string(surface_format.format));
+    return true;
+}
+
 void ScreenRenderer::swap_window() {
     if (!current_cmd_buffer) {
         swapchain_image_idx = ~0;
@@ -597,6 +654,37 @@ void ScreenRenderer::swap_window() {
 
     // first submit the command buffer
     current_cmd_buffer.endRenderPass();
+    // youdian: the finished picture copied out for the host (no window to show it in)
+    const bool youdian_copy = youdian_on_frame && youdian_prepare_readback();
+    if (youdian_copy) {
+        const vk::ImageSubresourceRange whole{ vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 };
+        vk::ImageMemoryBarrier to_src{
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+            .oldLayout = vk::ImageLayout::ePresentSrcKHR,
+            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = swapchain_images[swapchain_image_idx],
+            .subresourceRange = whole
+        };
+        current_cmd_buffer.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput, vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, to_src);
+        vk::BufferImageCopy region{
+            .bufferOffset = 0,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource = { vk::ImageAspectFlagBits::eColor, 0, 0, 1 },
+            .imageOffset = { 0, 0, 0 },
+            .imageExtent = { extent.width, extent.height, 1 }
+        };
+        current_cmd_buffer.copyImageToBuffer(swapchain_images[swapchain_image_idx], vk::ImageLayout::eTransferSrcOptimal, youdian_readback, region);
+        vk::ImageMemoryBarrier to_present = to_src;
+        to_present.srcAccessMask = vk::AccessFlagBits::eTransferRead;
+        to_present.dstAccessMask = {};
+        to_present.oldLayout = vk::ImageLayout::eTransferSrcOptimal;
+        to_present.newLayout = vk::ImageLayout::ePresentSrcKHR;
+        current_cmd_buffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {}, to_present);
+    }
     current_cmd_buffer.end();
     vk::SubmitInfo submit_info{};
     std::array<vk::Semaphore, 1> wait_semaphores = { image_acquired_semaphores[current_frame] };
@@ -607,6 +695,12 @@ void ScreenRenderer::swap_window() {
     submit_info.setSignalSemaphores(image_ready_semaphores[swapchain_image_idx]);
     submit_info.setCommandBuffers(current_cmd_buffer);
     state.general_queue.submit(submit_info, fences[swapchain_image_idx]);
+    if (youdian_copy) {
+        if (state.device.waitForFences(fences[swapchain_image_idx], VK_TRUE, 500'000'000ULL) == vk::Result::eSuccess) {
+            const bool bgra = surface_format.format == vk::Format::eB8G8R8A8Unorm || surface_format.format == vk::Format::eB8G8R8A8Srgb;
+            youdian_on_frame(youdian_frame_user, static_cast<const std::uint8_t *>(youdian_readback_mapped), extent.width, extent.height, extent.width * 4, bgra);
+        }
+    }
 
     // then present the surface
     vk::PresentInfoKHR present_info{

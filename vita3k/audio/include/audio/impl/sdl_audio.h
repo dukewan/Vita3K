@@ -21,6 +21,10 @@
 #include <SDL3/SDL_audio.h>
 #include <condition_variable>
 
+// youdian: set before a game starts by a host that plays the sound itself — handed the device's mix (float32),
+// which it may silence.
+extern void (SDLCALL *youdian_audio_postmix)(void *userdata, const SDL_AudioSpec *spec, float *buffer, int buflen);
+
 class SDLAudioAdapter : public AudioAdapter {
 private:
     SDL_AudioDeviceID device_id = 0;

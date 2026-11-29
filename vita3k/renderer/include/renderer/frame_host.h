@@ -48,7 +48,15 @@ struct AndroidDisplayHandle {
     SDL_Window *window = nullptr;
 };
 
+// youdian: no window at all — the picture is handed to the host as pixels each frame (游典 on a computer draws it
+// in its own player, as it does every other core's). 4 bytes a pixel, B G R X or R G B X ([bgra]).
+struct HeadlessDisplayHandle {
+    void (*on_frame)(void *user, const std::uint8_t *pixels, std::uint32_t width, std::uint32_t height, std::uint32_t stride, bool bgra) = nullptr;
+    void *user = nullptr;
+};
+
 using DisplayHandle = std::variant<std::monostate,
+    HeadlessDisplayHandle,
     Win32DisplayHandle,
     MacOSDisplayHandle,
     X11DisplayHandle,

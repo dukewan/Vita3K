@@ -302,6 +302,11 @@ void init_paths(Root &root_paths) {
         fs::create_directories(portable_path);
     }
 
+    // youdian: inside 游典 (the core as a library) the base path is 游典's own — the core's data and built-in shaders
+    // are where it says (YOUDIAN_VITA_ASSETS)
+    if (const char *youdian_assets = getenv("YOUDIAN_VITA_ASSETS"); youdian_assets && *youdian_assets)
+        root_paths.set_static_assets_path(fs_utils::utf8_to_path(youdian_assets) / "");
+
     if (fs::is_directory(portable_path)) {
         // If a portable directory exists, use it for everything else.
         // Note that vita_fs_path should not be the same as the other paths.

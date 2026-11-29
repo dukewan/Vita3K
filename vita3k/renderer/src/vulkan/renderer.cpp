@@ -466,7 +466,11 @@ bool VKState::create(std::unique_ptr<renderer::State> &state, const Config &conf
 #ifdef _WIN32
         instance_extensions.push_back(vk::KHRWin32SurfaceExtensionName);
 #elif defined(__APPLE__)
-        instance_extensions.push_back(vk::EXTMetalSurfaceExtensionName);
+        // youdian: drawn for a host that takes the picture as pixels — a surface with no window behind it
+        if (std::holds_alternative<renderer::HeadlessDisplayHandle>(this->renderer::State::frame->handle()))
+            instance_extensions.push_back(vk::EXTHeadlessSurfaceExtensionName);
+        else
+            instance_extensions.push_back(vk::EXTMetalSurfaceExtensionName);
 #elif defined(__ANDROID__)
         instance_extensions.push_back(vk::KHRAndroidSurfaceExtensionName);
 #else

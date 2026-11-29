@@ -211,6 +211,18 @@ else()
 	add_executable(vita3k MACOSX_BUNDLE main.cpp interface.cpp interface.h performance.cpp)
 endif()
 
+# youdian: the core as a libretro core for 游典 on a computer (no Qt, no window: youdian/libretro_core.cpp)
+if(APPLE)
+	add_library(vita3k_libretro SHARED youdian/libretro_core.cpp interface.cpp performance.cpp)
+	target_include_directories(vita3k_libretro PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+	target_link_libraries(vita3k_libretro PRIVATE app audio cheat codec compat config cppcommon ctrl dialog display ime lang gdbstub gxm io miniz modules motion packages patch renderer shader touch util psvpfsparser SDL3::SDL3 pugixml::pugixml)
+	set_target_properties(vita3k_libretro PROPERTIES
+		PREFIX ""
+		OUTPUT_NAME "vita3k_libretro"
+		LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+		LINK_FLAGS "-rpath @loader_path/")
+endif()
+
 if(WIN32)
 	# This file is a bit special, it is run before anything else and must be added here
 	target_sources(vita3k PRIVATE util/src/vc_runtime_checker.cpp)

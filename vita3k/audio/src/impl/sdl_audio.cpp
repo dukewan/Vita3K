@@ -36,6 +36,8 @@
 #define SDL_CHECK_VOID(f_call) SDL_CHECK_EXT(f_call, )
 #define SDL_CHECK_NEG(f_call) SDL_CHECK_EXT((f_call) >= 0, {})
 
+void (SDLCALL *youdian_audio_postmix)(void *userdata, const SDL_AudioSpec *spec, float *buffer, int buflen) = nullptr;
+
 // youdian: the front end may ask for a deeper queue through YOUDIAN_AUDIO_BUFFERS (device buffers, 2-32): the
 // game's audio ran dry and popped whenever it stalled a moment (a pipeline compiled). 0 when not asked.
 static int threshold_factor() {
@@ -101,6 +103,10 @@ bool SDLAudioAdapter::init() {
     device_id = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
 #endif
     SDL_CHECK_EXT(device_id > 0, false);
+    // youdian: a host that plays the sound itself (游典's player on a computer) takes the mix here, and leaves
+    // silence for the device
+    if (youdian_audio_postmix)
+        SDL_SetAudioPostmixCallback(device_id, youdian_audio_postmix, nullptr);
     return true;
 }
 
