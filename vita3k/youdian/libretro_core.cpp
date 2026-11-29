@@ -21,6 +21,9 @@
 #include <io/state.h>
 #include <modules/module_parent.h>
 #include <packages/functions.h>
+#include <packages/license.h>
+#include <packages/pkg.h>
+#include <rif2zrif.h>
 #include <renderer/frame_host.h>
 #include <touch/state.h>
 #include <util/fs.h>
@@ -517,6 +520,61 @@ RETRO_API const char *youdian_vita_install_firmware(const char *pup_path) {
 }
 
 RETRO_API int youdian_vita_firmware_progress(void) { return firmware_percent.load(); }
+
+// A .pkg as the console's store hands a game out, installed by the core into ux0:app with its licence — the
+// handhelds' first-time step for one. Its licence as a zRIF string: the one the core finds for it (installed
+// before, or beside it), else ""; a work.bin / .rif turned into one. The install blocks; how far it is can be
+// asked from another thread (youdian_vita_firmware_progress). Not while a game runs.
+static std::string pkg_text;
+
+RETRO_API const char *youdian_vita_pkg_zrif(const char *pkg_path) {
+    pkg_text.clear();
+    if (running || !pkg_path || !start_session())
+        return "";
+    try {
+        pkg_text = find_pkg_zrif(fs_utils::utf8_to_path(pkg_path), emuenv->vita_fs_path);
+    } catch (const std::exception &error) {
+        LOG_ERROR("youdian core: no licence found for {}: {}", pkg_path, error.what());
+    }
+    return pkg_text.c_str();
+}
+
+RETRO_API const char *youdian_vita_rif_to_zrif(const char *rif_path) {
+    pkg_text.clear();
+    if (!rif_path)
+        return "";
+    try {
+        fs::ifstream file(fs_utils::utf8_to_path(rif_path), std::ios::in | std::ios::binary | std::ios::ate);
+        if (file.is_open())
+            pkg_text = rif2zrif(file);
+    } catch (const std::exception &error) {
+        LOG_ERROR("youdian core: licence {} not read: {}", rif_path, error.what());
+    }
+    return pkg_text.c_str();
+}
+
+RETRO_API int youdian_vita_install_pkg(const char *pkg_path, const char *zrif) {
+    firmware_percent.store(0);
+    if (running || !pkg_path || !zrif || !start_session())
+        return 0;
+    bool done = false;
+    try {
+        std::string licence = zrif;
+        done = install_pkg(fs_utils::utf8_to_path(pkg_path), *emuenv, licence, [](float percent) {
+            firmware_percent.store(static_cast<int>(percent));
+        });
+    } catch (const std::exception &error) {
+        LOG_ERROR("youdian core: {} not installed: {}", pkg_path, error.what());
+    }
+    if (done) {
+        LOG_INFO("youdian core: {} installed", pkg_path);
+        app::init_apps_list(*emuenv);
+    } else {
+        LOG_ERROR("youdian core: {} not installed (wrong licence, or the file isn't whole)", pkg_path);
+    }
+    firmware_percent.store(100);
+    return done ? 1 : 0;
+}
 
 // What went wrong in retro_load_game, for the player to say.
 RETRO_API const char *youdian_vita_failure(void) { return failure.c_str(); }
