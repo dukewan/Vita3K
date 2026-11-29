@@ -17,6 +17,10 @@ struct TouchState {
     bool mouse_button_right = false;
     bool mouse_button_middle = false;
     bool tilt_key_held = false;
+    // youdian: a host's own tilt (游典 on a computer: the right stick as the console's tilt), -1..1 each way
+    bool youdian_tilt_on = false;
+    float youdian_tilt_x = 0.f;
+    float youdian_tilt_y = 0.f;
     bool renderer_focused = false;
     SceTouchPortType touchscreen_port = SCE_TOUCH_PORT_FRONT;
     bool touchscreen_both = false; // screen touches feed both ports

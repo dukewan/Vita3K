@@ -16,8 +16,11 @@
 #include <config/version.h>
 #include <ctrl/ctrl.h>
 #include <ctrl/state.h>
+#include <dialog/state.h>
 #include <display/state.h>
 #include <emuenv/state.h>
+#include <ime/functions.h>
+#include <ime/state.h>
 #include <io/state.h>
 #include <modules/module_parent.h>
 #include <packages/functions.h>
@@ -28,6 +31,7 @@
 #include <touch/state.h>
 #include <util/fs.h>
 #include <util/log.h>
+#include <util/string_utils.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -229,10 +233,40 @@ bool start_session() {
     }
 }
 
+// The settings the player shows (内核设置). The picture's are read as a game starts; the pad's and touch's as it runs.
+int aniso = 1;
+bool fxaa = false;
+bool surface_sync = true;
+bool confirm_circle = false;
+int language = 11; // SCE_SYSTEM_PARAM_LANG_CHINESE_S
+bool pstv = false;
+bool pointer_rear = false;
+bool tilt_stick = false;
+bool swap_sticks = false;
+
+std::string option(const char *key) {
+    retro_variable var{ key, nullptr };
+    return environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value ? var.value : "";
+}
+
+void read_pad_options() {
+    pointer_rear = option("vita3k_touch") == "背面触摸板";
+    tilt_stick = option("vita3k_tilt") == "右摇杆";
+    swap_sticks = option("vita3k_swap_sticks") == "开";
+}
+
 void read_options() {
-    retro_variable var{ "vita3k_resolution", nullptr };
-    if (environ_cb && environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
-        resolution = std::clamp(std::atoi(var.value), 1, 4);
+    if (const auto v = option("vita3k_resolution"); !v.empty())
+        resolution = std::clamp(std::atoi(v.c_str()), 1, 4);
+    const auto a = option("vita3k_aniso");
+    aniso = a.empty() || a == "关" ? 1 : std::clamp(std::atoi(a.c_str()), 1, 16);
+    fxaa = option("vita3k_fxaa") == "开";
+    surface_sync = option("vita3k_surface_sync") != "关";
+    confirm_circle = option("vita3k_confirm") == "○";
+    const auto l = option("vita3k_lang");
+    language = l == "繁體中文" ? 10 : l == "日本語" ? 0 : l == "English" ? 1 : l == "한국어" ? 9 : 11;
+    pstv = option("vita3k_pstv") == "开";
+    read_pad_options();
 }
 
 int16_t pad(unsigned id) {
@@ -273,10 +307,22 @@ void read_input() {
         auto &kb = emuenv->ctrl.keyboard_state;
         kb.buttons = buttons;
         kb.buttons_ext = ext;
-        kb.axes[0] = stick(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
-        kb.axes[1] = stick(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
-        kb.axes[2] = stick(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X);
-        kb.axes[3] = stick(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
+        float lx = stick(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X), ly = stick(RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
+        float rx = stick(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X), ry = stick(RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
+        if (swap_sticks) {
+            std::swap(lx, rx);
+            std::swap(ly, ry);
+        }
+        // 体感: the right stick tilts the console (its own stick is then at rest for the game)
+        emuenv->touch.youdian_tilt_on = tilt_stick;
+        emuenv->touch.youdian_tilt_x = rx;
+        emuenv->touch.youdian_tilt_y = ry;
+        if (tilt_stick)
+            rx = ry = 0.f;
+        kb.axes[0] = lx;
+        kb.axes[1] = ly;
+        kb.axes[2] = rx;
+        kb.axes[3] = ry;
     }
     // The pointer held on the picture: the front touch screen.
     if (input_state_cb) {
@@ -287,7 +333,16 @@ void read_input() {
         touch.renderer_focused = true;
         touch.mouse_x = emuenv->display.viewport_x + px * emuenv->display.viewport_w;
         touch.mouse_y = emuenv->display.viewport_y + py * emuenv->display.viewport_h;
-        touch.mouse_button_left = down;
+        // (held on the picture: the front screen, or — 鼠标点画面当作 › 背面触摸板, or the mouse's right button where the
+        // player hands it over — the rear touch pad)
+        const bool right = input_state_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) != 0;
+        touch.mouse_button_left = down && !pointer_rear;
+        touch.mouse_button_right = (down && pointer_rear) || right;
+        // the console's own dialogs (a save's, a message's) take the pointer in the screen's 960 x 544
+        auto &mouse = emuenv->ctrl.overlay_mouse;
+        mouse.x.store(px * 960.f, std::memory_order_relaxed);
+        mouse.y.store(py * 544.f, std::memory_order_relaxed);
+        mouse.pressed.store(down, std::memory_order_relaxed);
     }
 }
 
@@ -325,6 +380,15 @@ RETRO_API void retro_set_environment(retro_environment_t cb) {
     environ_cb = cb;
     static const retro_variable variables[] = {
         { "vita3k_resolution", "分辨率; 2x|1x|3x|4x" },
+        { "vita3k_aniso", "各向异性过滤; 关|2x|4x|8x|16x" },
+        { "vita3k_fxaa", "抗锯齿（FXAA）; 关|开" },
+        { "vita3k_surface_sync", "表面同步（关掉更快，个别画面效果会错）; 开|关" },
+        { "vita3k_lang", "系统语言; 简体中文|繁體中文|日本語|English|한국어" },
+        { "vita3k_confirm", "系统对话框的确认键; ✕|○" },
+        { "vita3k_touch", "鼠标点画面当作; 正面屏幕|背面触摸板" },
+        { "vita3k_tilt", "体感（陀螺仪）; 关|右摇杆" },
+        { "vita3k_swap_sticks", "左右摇杆对调; 关|开" },
+        { "vita3k_pstv", "PS TV 模式; 关|开" },
         { nullptr, nullptr },
     };
     cb(RETRO_ENVIRONMENT_SET_VARIABLES, const_cast<retro_variable *>(variables));
@@ -388,6 +452,9 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         return false;
     }
 
+    say(("settings: 分辨率 " + option("vita3k_resolution") + " · 各向异性 " + option("vita3k_aniso") + " · FXAA " + option("vita3k_fxaa") + " · 语言 " + option("vita3k_lang")
+        + " · 确认键 " + option("vita3k_confirm") + " · 点画面 " + option("vita3k_touch") + " · 体感 " + option("vita3k_tilt") + " · 摇杆对调 " + option("vita3k_swap_sticks") + " · PS TV " + option("vita3k_pstv")).c_str());
+
     // Sound through SDL; pads and keys are the player's own (none of SDL's), and its signals stay 游典's.
     SDL_SetMainReady();
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -397,8 +464,23 @@ RETRO_API bool retro_load_game(const struct retro_game_info *game) {
         return false;
     }
 
-    emuenv->cfg.current_config.resolution_multiplier = static_cast<float>(resolution);
+    // (the settings, into the core's own — both what it keeps and what this game runs on)
+    for (auto *c : { static_cast<Config::CurrentConfig *>(&emuenv->cfg.current_config) }) {
+        c->resolution_multiplier = static_cast<float>(resolution);
+        c->anisotropic_filtering = aniso;
+        c->screen_filter = fxaa ? "FXAA" : "Bilinear";
+        c->disable_surface_sync = !surface_sync;
+        c->sys_lang = language;
+        c->sys_button = confirm_circle ? 0 : 1; // SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE / _CROSS
+        c->pstv_mode = pstv;
+    }
     emuenv->cfg.resolution_multiplier = static_cast<float>(resolution);
+    emuenv->cfg.anisotropic_filtering = aniso;
+    emuenv->cfg.screen_filter = fxaa ? "FXAA" : "Bilinear";
+    emuenv->cfg.disable_surface_sync = !surface_sync;
+    emuenv->cfg.sys_lang = language;
+    emuenv->cfg.sys_button = confirm_circle ? 0 : 1;
+    emuenv->cfg.pstv_mode = pstv;
 
     app::init_apps_list(*emuenv);
     AppLaunchRequest request{ .app_path = title_id };
@@ -439,6 +521,9 @@ RETRO_API void retro_run(void) {
     last_run_ms.store(now_ms());
     if (held.exchange(false))
         controller->set_pause_reason(app::AppSessionPauseReason::Menu, false);
+    bool changed = false;
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) && changed)
+        read_pad_options();
     read_input();
 
     unsigned width = 0, height = 0, stride = 0;
@@ -574,6 +659,80 @@ RETRO_API int youdian_vita_install_pkg(const char *pkg_path, const char *zrif) {
     }
     firmware_percent.store(100);
     return done ? 1 : 0;
+}
+
+// The console asking for text (a name to type — its own keyboard, or a game's text box): the host shows a field of
+// its own. 1 while it asks; the text so far; the text typed handed back and entered; or closed without.
+static std::string ime_text;
+
+static bool ime_dialog_running() {
+    return emuenv->common_dialog.type == IME_DIALOG && emuenv->common_dialog.status == SCE_COMMON_DIALOG_STATUS_RUNNING;
+}
+
+RETRO_API int youdian_vita_ime_active(void) {
+    return running && emuenv && (emuenv->ime.state || ime_dialog_running()) ? 1 : 0;
+}
+
+RETRO_API const char *youdian_vita_ime_text(void) {
+    ime_text.clear();
+    if (running && emuenv) {
+        std::lock_guard<std::mutex> hold(emuenv->ime.mutex);
+        ime_text = string_utils::utf16_to_utf8(emuenv->ime.str);
+    }
+    return ime_text.c_str();
+}
+
+RETRO_API void youdian_vita_ime_submit(const char *utf8) {
+    if (!youdian_vita_ime_active())
+        return;
+    std::string text;
+    for (const char *c = utf8 ? utf8 : ""; *c; ++c) {
+        if (*c != '\n' && *c != '\r')
+            text.push_back(*c);
+    }
+    {
+        // what's there replaced by what was typed
+        std::lock_guard<std::mutex> hold(emuenv->ime.mutex);
+        for (size_t i = emuenv->ime.str.size() + 1; i > 0; i--)
+            ime_cursor_right(emuenv->ime);
+        for (size_t i = emuenv->ime.str.size(); i > 0; i--)
+            ime_backspace(emuenv->ime);
+        if (!text.empty())
+            ime_commit_text(emuenv->ime, string_utils::utf8_to_utf16(text));
+    }
+    if (ime_dialog_running()) {
+        auto &dialog = emuenv->common_dialog;
+        auto &ime = emuenv->ime;
+        std::lock_guard<std::recursive_mutex> dialog_lock(dialog.mutex);
+        std::lock_guard<std::mutex> ime_lock(ime.mutex);
+        const size_t length = std::min(static_cast<size_t>(ime.str.length()), static_cast<size_t>(dialog.ime.max_length));
+        if (dialog.ime.result) {
+            std::memcpy(dialog.ime.result, ime.str.c_str(), length * sizeof(uint16_t));
+            dialog.ime.result[length] = 0;
+        }
+        std::snprintf(dialog.ime.text, sizeof(dialog.ime.text), "%s", string_utils::utf16_to_utf8(ime.str).c_str());
+        dialog.ime.status = SCE_IME_DIALOG_BUTTON_ENTER;
+        dialog.status = SCE_COMMON_DIALOG_STATUS_FINISHED;
+        dialog.result = SCE_COMMON_DIALOG_RESULT_OK;
+    } else {
+        std::lock_guard<std::mutex> hold(emuenv->ime.mutex);
+        emuenv->ime.push_event(SCE_IME_EVENT_PRESS_ENTER);
+    }
+}
+
+RETRO_API void youdian_vita_ime_cancel(void) {
+    if (!youdian_vita_ime_active())
+        return;
+    if (ime_dialog_running()) {
+        auto &dialog = emuenv->common_dialog;
+        std::lock_guard<std::recursive_mutex> dialog_lock(dialog.mutex);
+        dialog.ime.status = SCE_IME_DIALOG_BUTTON_CLOSE;
+        dialog.status = SCE_COMMON_DIALOG_STATUS_FINISHED;
+        dialog.result = SCE_COMMON_DIALOG_RESULT_USER_CANCELED;
+    } else {
+        std::lock_guard<std::mutex> hold(emuenv->ime.mutex);
+        emuenv->ime.push_event(SCE_IME_EVENT_PRESS_CLOSE);
+    }
 }
 
 // What went wrong in retro_load_game, for the player to say.

@@ -126,7 +126,12 @@ vk::PrimitiveTopology translate_primitive(SceGxmPrimitiveType primitive) {
     case SCE_GXM_PRIMITIVE_TRIANGLE_STRIP:
         return vk::PrimitiveTopology::eTriangleStrip;
     case SCE_GXM_PRIMITIVE_TRIANGLE_FAN:
+#ifdef __APPLE__
+        // youdian: drawn as a list on a Mac, its indices rewritten (vulkan/scene.cpp's draw): Metal has no fans
+        return vk::PrimitiveTopology::eTriangleList;
+#else
         return vk::PrimitiveTopology::eTriangleFan;
+#endif
     case SCE_GXM_PRIMITIVE_LINES:
         return vk::PrimitiveTopology::eLineList;
     case SCE_GXM_PRIMITIVE_POINTS:

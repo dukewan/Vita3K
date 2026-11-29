@@ -739,7 +739,50 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
     const uint32_t index_bytes = static_cast<uint32_t>(index_size * count);
     // the game may already have reused its index memory so prefer the copy taken when the scene was kicked
     const uint8_t *index_copy = use_memory_mapping ? renderer::stream_snapshot_get(index_snapshot, index_bytes) : nullptr;
-    if (index_copy) {
+    // youdian: a triangle fan on a Mac. Metal has no fans, and MoltenVK draws each one by ending the render pass,
+    // rewriting its indices in a compute pass and starting the pass again — a 2D game's sprites are all fans, and
+    // a scene of them ran at 13 frames a second (胧村正, an M1 Pro). Its indices are rewritten here as a triangle
+    // list instead (the pipeline's topology says the same: translate_primitive).
+    uint32_t draw_count = count;
+    bool fan_as_list = false;
+#ifdef __APPLE__
+    if (type == SCE_GXM_PRIMITIVE_TRIANGLE_FAN) {
+        fan_as_list = true;
+        const uint8_t *source = index_copy ? index_copy : static_cast<const uint8_t *>(indices_ptr);
+        const uint32_t triangles = count >= 3 ? count - 2 : 0;
+        draw_count = triangles * 3;
+        static thread_local std::vector<uint8_t> list;
+        list.resize(std::max<size_t>(static_cast<size_t>(draw_count) * index_size, index_size));
+        if (format == SCE_GXM_INDEX_FORMAT_U16) {
+            const uint16_t *in = reinterpret_cast<const uint16_t *>(source);
+            uint16_t *out = reinterpret_cast<uint16_t *>(list.data());
+            for (uint32_t i = 0; i < triangles; i++) {
+                *out++ = in[i + 1];
+                *out++ = in[i + 2];
+                *out++ = in[0];
+            }
+            if (context.state.mapping_method == MappingMethod::DoubleBuffer && count > 0)
+                max_index = *std::max_element(&in[0], &in[count]);
+        } else {
+            const uint32_t *in = reinterpret_cast<const uint32_t *>(source);
+            uint32_t *out = reinterpret_cast<uint32_t *>(list.data());
+            for (uint32_t i = 0; i < triangles; i++) {
+                *out++ = in[i + 1];
+                *out++ = in[i + 2];
+                *out++ = in[0];
+            }
+            if (context.state.mapping_method == MappingMethod::DoubleBuffer && count > 0)
+                max_index = *std::max_element(&in[0], &in[count]);
+        }
+        if (!context.index_stream_ring_buffer.handle())
+            context.index_stream_ring_buffer.create();
+        context.index_stream_ring_buffer.allocate(context.prerender_cmd, list.size(), list.data());
+        context.render_cmd.bindIndexBuffer(context.index_stream_ring_buffer.handle(), context.index_stream_ring_buffer.data_offset, index_type);
+    }
+#endif
+    if (fan_as_list) {
+        // (bound above)
+    } else if (index_copy) {
         if (context.state.mapping_method == MappingMethod::DoubleBuffer) {
             if (format == SCE_GXM_INDEX_FORMAT_U16) {
                 const uint16_t *data = reinterpret_cast<const uint16_t *>(index_copy);
@@ -787,7 +830,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
     }
     context.last_draw_pipeline = context.current_pipeline;
 
-    context.render_cmd.drawIndexed(count, instance_count, 0, 0, 0);
+    context.render_cmd.drawIndexed(draw_count, instance_count, 0, 0, 0);
 
     if (vertex_stores && context.vertex_store_pipeline) {
         const vk::Rect2D area = context.curr_renderpass_info.renderArea;
@@ -795,7 +838,7 @@ void draw(VKContext &context, SceGxmPrimitiveType type, SceGxmIndexFormat format
         context.render_cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, context.vertex_store_pipeline);
         context.render_cmd.setViewport(0, vk::Viewport{ static_cast<float>(area.offset.x), static_cast<float>(area.offset.y), grid, grid, 0.0f, 1.0f });
         context.render_cmd.setScissor(0, area);
-        context.render_cmd.drawIndexed(count, instance_count, 0, 0, 0);
+        context.render_cmd.drawIndexed(draw_count, instance_count, 0, 0, 0);
         context.render_cmd.setViewport(0, context.viewport);
         context.render_cmd.setScissor(0, context.scissor);
         context.render_cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, context.current_pipeline);

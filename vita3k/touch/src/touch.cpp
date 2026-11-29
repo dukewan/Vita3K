@@ -184,6 +184,9 @@ void touch_vsync_update(EmuEnvState &emuenv) {
     constexpr bool on_android = false;
 #endif
     touch.tilt_active = false;
+    // youdian: the host's tilt (a stick), whatever the mouse or fingers are doing
+    if (emuenv.touch.youdian_tilt_on)
+        set_tilt_target(touch, (emuenv.touch.youdian_tilt_x + 1.f) * 0.5f, (emuenv.touch.youdian_tilt_y + 1.f) * 0.5f);
     if (touch.finger_count > 0 || touch.touchpad_finger_count > 0 || on_android) {
         const bool fingers_tilt = touch.touchscreen_tilt && !touch.is_touchpad;
         if (fingers_tilt) {
