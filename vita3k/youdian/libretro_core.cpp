@@ -20,6 +20,7 @@
 #include <emuenv/state.h>
 #include <io/state.h>
 #include <modules/module_parent.h>
+#include <packages/functions.h>
 #include <renderer/frame_host.h>
 #include <touch/state.h>
 #include <util/fs.h>
@@ -487,6 +488,35 @@ RETRO_API void retro_cheat_set(unsigned, bool, const char *) {}
 RETRO_API unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
 RETRO_API void *retro_get_memory_data(unsigned) { return nullptr; }
 RETRO_API size_t retro_get_memory_size(unsigned) { return 0; }
+
+// The member's firmware file (PSVUPDAT.PUP / PSP2UPDAT.PUP) installed into the console's storage, as the handhelds'
+// first-time step does: its version, "" when it couldn't be. Blocks (minutes for the large one); how far it is
+// can be asked from another thread meanwhile. Not while a game runs.
+static std::atomic<int> firmware_percent{ 0 };
+static std::string firmware_version;
+
+RETRO_API const char *youdian_vita_install_firmware(const char *pup_path) {
+    firmware_version.clear();
+    firmware_percent.store(0);
+    if (running || !pup_path || !start_session())
+        return "";
+    try {
+        firmware_version = install_pup(emuenv->vita_fs_path, fs_utils::utf8_to_path(pup_path), [](uint32_t percent) {
+            firmware_percent.store(static_cast<int>(percent));
+        });
+    } catch (const std::exception &error) {
+        LOG_ERROR("youdian core: firmware {} not installed: {}", pup_path, error.what());
+        firmware_version.clear();
+    }
+    if (firmware_version.empty())
+        LOG_ERROR("youdian core: firmware not installed from {}", pup_path);
+    else
+        LOG_INFO("youdian core: firmware {} installed from {}", firmware_version, pup_path);
+    firmware_percent.store(100);
+    return firmware_version.c_str();
+}
+
+RETRO_API int youdian_vita_firmware_progress(void) { return firmware_percent.load(); }
 
 // What went wrong in retro_load_game, for the player to say.
 RETRO_API const char *youdian_vita_failure(void) { return failure.c_str(); }
